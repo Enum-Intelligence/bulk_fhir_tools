@@ -48,6 +48,8 @@ var (
 	baseServerURL               = flag.String("fhir_server_base_url", "", "The full bulk FHIR server base URL to communicate with. For example, https://sandbox.bcda.cms.gov/api/v2")
 	authURL                     = flag.String("fhir_auth_url", "", "The full authentication or \"token\" URL to use for authenticating with the FHIR server. For example, https://sandbox.bcda.cms.gov/auth/token")
 	fhirAuthScopes              = flag.String("fhir_auth_scopes", "", "A comma separated list of auth scopes that should be requested when getting an auth token.")
+	jwtKeyFile                  = flag.String("jwt_key_file", "", "PEM-encoded RSA private key file for JWT (private_key_jwt) authentication, as used by Epic backend services. If set, JWT authentication is used instead of HTTP Basic and client_secret is not required.")
+	jwtKeyID                    = flag.String("jwt_key_id", "", "Key ID (kid) sent in the JWT header when using jwt_key_file. Set this when the authorization server requires a registered key ID, as Epic does.")
 	groupID                     = flag.String("group_id", "", "The FHIR Group ID to export data for. If unset, defaults to exporting data for all patients.")
 	fhirResourceTypes           = flag.String("fhir_resource_types", "", "A comma separated list of FHIR resource types. Only the FHIR resource types listed will be returned from the bulk FHIR server. If unset, all FHIR resources will be returned. For example Practitioner,Patient,Encounter")
 	bcdaServerURL               = flag.String("bcda_server_url", "", "[Deprecated: prefer fhir_server_base_url and fhir_auth_url flags] The BCDA server to communicate with. If using this flag, do not use fhir_server_base_url and fhir_auth_url flags. For example, https://sandbox.bcda.cms.gov")
@@ -160,7 +162,14 @@ func bulkFHIRFetch(ctx context.Context, cfg bulkFHIRFetchConfig) error {
 		log.Warning("outputDir is not set and neither is enableFHIRStore: BCDA fetch will not produce any output.")
 	}
 
-	authenticator, err := bulkfhir.NewHTTPBasicOAuthAuthenticator(cfg.clientID, cfg.clientSecret, cfg.authURL, &bulkfhir.HTTPBasicOAuthOptions{Scopes: cfg.fhirAuthScopes})
+	var authenticator bulkfhir.Authenticator
+	var err error
+	if cfg.jwtKeyFile != "" {
+		keyProvider := bulkfhir.NewPEMFileKeyProvider(cfg.jwtKeyFile, cfg.jwtKeyID)
+		authenticator, err = bulkfhir.NewJWTOAuthAuthenticator(cfg.clientID, cfg.clientID, cfg.authURL, keyProvider, &bulkfhir.JWTOAuthOptions{Scopes: cfg.fhirAuthScopes})
+	} else {
+		authenticator, err = bulkfhir.NewHTTPBasicOAuthAuthenticator(cfg.clientID, cfg.clientSecret, cfg.authURL, &bulkfhir.HTTPBasicOAuthOptions{Scopes: cfg.fhirAuthScopes})
+	}
 	if err != nil {
 		return err
 	}
@@ -283,8 +292,8 @@ func getTransactionTimeStore(ctx context.Context, cfg bulkFHIRFetchConfig) (bulk
 }
 
 func validateConfig(ctx context.Context, cfg bulkFHIRFetchConfig) error {
-	if cfg.clientID == "" || cfg.clientSecret == "" {
-		return errors.New("both clientID and clientSecret flags must be non-empty")
+	if cfg.clientID == "" || (cfg.clientSecret == "" && cfg.jwtKeyFile == "") {
+		return errors.New("clientID flag must be non-empty, and either clientSecret or jwt_key_file must be set")
 	}
 
 	if cfg.baseServerURL == "" || cfg.authURL == "" {
@@ -387,6 +396,8 @@ type bulkFHIRFetchConfig struct {
 	baseServerURL                 string
 	authURL                       string
 	fhirAuthScopes                []string
+	jwtKeyFile                    string
+	jwtKeyID                      string
 	groupID                       string
 	fhirResourceTypes             []cpb.ResourceTypeCode_Value
 	since                         string
@@ -424,6 +435,8 @@ func buildBulkFHIRFetchConfig() (bulkFHIRFetchConfig, error) {
 		baseServerURL:        *baseServerURL,
 		authURL:              *authURL,
 		fhirAuthScopes:       strings.Split(*fhirAuthScopes, ","),
+		jwtKeyFile:           *jwtKeyFile,
+		jwtKeyID:             *jwtKeyID,
 		groupID:              *groupID,
 		fhirResourceTypes:    []cpb.ResourceTypeCode_Value{},
 		since:                *since,
