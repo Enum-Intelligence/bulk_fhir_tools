@@ -30,19 +30,19 @@ import (
 	"sync"
 	"testing"
 
-	cpb "github.com/google/fhir/go/proto/google/fhir/proto/r4/core/codes_go_proto"
 	"github.com/google/bulk_fhir_tools/gcs"
 	"github.com/google/bulk_fhir_tools/internal/metrics"
 	"github.com/google/bulk_fhir_tools/testhelpers"
+	cpb "github.com/google/fhir/go/proto/google/fhir/proto/r4/core/codes_go_proto"
 
 	"flag"
 
-	"github.com/google/go-cmp/cmp"
-	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/google/bulk_fhir_tools/bulkfhir"
 	"github.com/google/bulk_fhir_tools/fetcher"
 	"github.com/google/bulk_fhir_tools/fhir/processing"
 	"github.com/google/bulk_fhir_tools/fhirstore"
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 )
 
 func TestBulkFHIRFetchWrapper(t *testing.T) {
@@ -1493,6 +1493,32 @@ func TestValidateConfig_EnforceGCPBucketInSameProject(t *testing.T) {
 		if diff := cmp.Diff(gotErr, tc.wantErr); diff != "" {
 			t.Errorf("for test case (-got +want): %s", diff)
 		}
+	}
+}
+
+func TestValidateConfig_JWTKeyFileWithoutClientSecret(t *testing.T) {
+	// Epic-style backend auth: a PEM key file substitutes for client_secret.
+	cfg := bulkFHIRFetchConfig{
+		clientID:      "clientID",
+		jwtKeyFile:    "/path/to/key.pem",
+		baseServerURL: "https://example.invalid/FHIR/R4",
+		authURL:       "https://example.invalid/oauth2/token",
+	}
+	if err := validateConfig(context.Background(), cfg); err != nil {
+		t.Errorf("validateConfig() with jwt_key_file and no client_secret returned error: %v", err)
+	}
+
+	// Without either credential the config is still rejected.
+	cfg.jwtKeyFile = ""
+	if err := validateConfig(context.Background(), cfg); err == nil {
+		t.Errorf("validateConfig() with neither client_secret nor jwt_key_file should have returned an error")
+	}
+
+	// A client ID is still required with JWT auth.
+	cfg.jwtKeyFile = "/path/to/key.pem"
+	cfg.clientID = ""
+	if err := validateConfig(context.Background(), cfg); err == nil {
+		t.Errorf("validateConfig() with jwt_key_file and no clientID should have returned an error")
 	}
 }
 
